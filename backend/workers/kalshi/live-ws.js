@@ -452,7 +452,8 @@ class KalshiLiveWorker {
     const state = this.getOrCreateState(ticker);
     if (!state) return;
 
-    setKalshiSnapshot(state.orderBook, payload);
+    // Subscribe uses use_yes_price: true — convert no-side to no-leg for storage.
+    setKalshiSnapshot(state.orderBook, payload, { useYesPrice: true });
 
     console.log(`[${WORKER_NAME}] orderbook WS snapshot event`, {
       table: 'market_orderbook_latest',
@@ -460,6 +461,8 @@ class KalshiLiveWorker {
       market_id: state.marketId,
       yes_bid_levels: state.orderBook.yes_bids.length,
       no_bid_levels: state.orderBook.no_bids.length,
+      best_yes_bid: state.orderBook.yes_bids[0]?.price ?? null,
+      best_no_bid: state.orderBook.no_bids[0]?.price ?? null,
     });
   }
 
@@ -469,7 +472,7 @@ class KalshiLiveWorker {
     const state = this.getOrCreateState(ticker);
     if (!state) return;
 
-    applyKalshiDelta(state.orderBook, payload);
+    applyKalshiDelta(state.orderBook, payload, { useYesPrice: true });
 
     console.log(`[${WORKER_NAME}] orderbook WS delta event`, {
       table: 'market_orderbook_latest',

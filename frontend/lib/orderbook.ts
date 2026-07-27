@@ -51,10 +51,42 @@ export function parseBookLevels(
   return levels;
 }
 
+/**
+ * Kalshi WS with `use_yes_price: true` stores NO bids in yes-leg pricing
+ * (e.g. 0.99 instead of 0.01). REST and our UI expect no-leg.
+ * Detect crossed books (bestYes + bestNo > 1) and convert no → no-leg.
+ */
+export function normalizeKalshiNoBids(
+  yesBids: BookLevel[],
+  noBids: BookLevel[]
+): { yes_bids: BookLevel[]; no_bids: BookLevel[]; convertedFromYesLeg: boolean } {
+  const yes_bids = [...yesBids].sort((a, b) => b.price - a.price);
+  const rawNo = [...noBids].sort((a, b) => b.price - a.price);
+  const bestYes = yes_bids[0]?.price ?? null;
+  const bestNo = rawNo[0]?.price ?? null;
+  const crossed =
+    bestYes != null && bestNo != null && bestYes + bestNo > 1.0001;
+
+  if (!crossed) {
+    return { yes_bids, no_bids: rawNo, convertedFromYesLeg: false };
+  }
+
+  const no_bids = rawNo
+    .map((l) => ({
+      price: Math.round((1 - l.price) * 1e6) / 1e6,
+      qty: l.qty,
+    }))
+    .filter((l) => l.price > 0 && l.price < 1)
+    .sort((a, b) => b.price - a.price);
+
+  return { yes_bids, no_bids, convertedFromYesLeg: true };
+}
+
 /** Kalshi: NO bid at p implies YES ask at 1−p. */
 export function kalshiToYesBook(yesBids: BookLevel[], noBids: BookLevel[]): NormalizedBook {
-  const bids = [...yesBids].sort((a, b) => b.price - a.price);
-  const asks = noBids
+  const { yes_bids, no_bids } = normalizeKalshiNoBids(yesBids, noBids);
+  const bids = yes_bids;
+  const asks = no_bids
     .map((l) => ({ price: 1 - l.price, qty: l.qty }))
     .sort((a, b) => a.price - b.price);
   return { bids, asks };
@@ -62,8 +94,9 @@ export function kalshiToYesBook(yesBids: BookLevel[], noBids: BookLevel[]): Norm
 
 /** NO-side book: invert YES bids to NO asks. */
 export function kalshiToNoBook(yesBids: BookLevel[], noBids: BookLevel[]): NormalizedBook {
-  const bids = [...noBids].sort((a, b) => b.price - a.price);
-  const asks = yesBids
+  const { yes_bids, no_bids } = normalizeKalshiNoBids(yesBids, noBids);
+  const bids = no_bids;
+  const asks = yes_bids
     .map((l) => ({ price: 1 - l.price, qty: l.qty }))
     .sort((a, b) => a.price - b.price);
   return { bids, asks };

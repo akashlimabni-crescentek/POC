@@ -82,7 +82,11 @@ function logSubscribeStatus(
 function subscribeTable<T extends { market_id: number }>(
   supabase: SupabaseClient,
   channelName: string,
-  table: 'market_prices_latest' | 'live_ticks' | 'market_ingestion_state' | 'market_orderbook_latest',
+  table:
+    | 'market_prices_latest'
+    | 'live_ticks'
+    | 'market_ingestion_state'
+    | 'market_orderbook_latest',
   marketId: number,
   onUpdate: PostgresHandler<T>
 ): RealtimeUnsubscribe {
@@ -120,7 +124,11 @@ function subscribeTable<T extends { market_id: number }>(
 function subscribeTableMany<T extends { market_id: number }>(
   supabase: SupabaseClient,
   channelName: string,
-  table: 'market_prices_latest' | 'live_ticks' | 'market_ingestion_state' | 'market_orderbook_latest',
+  table:
+    | 'market_prices_latest'
+    | 'live_ticks'
+    | 'market_ingestion_state'
+    | 'market_orderbook_latest',
   marketIds: number[],
   onUpdate: PostgresHandler<T>
 ): RealtimeUnsubscribe {

@@ -1,6 +1,15 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { createBrowserClient } from './supabase/client';
 import { logCandleRows, logCandleRowsByInterval } from './candle-debug';
+import {
+  CROSS_MATCH_THRESHOLD,
+  alignTwinPrice,
+  closeTimesAligned,
+  matchText,
+  pickReliableProb,
+  sameMarketKind,
+  titleSimilarity,
+} from './cross-platform';
 import { pickRelation } from './utils';
 import type {
   CandleInterval,
@@ -125,7 +134,7 @@ export async function getMarketById(
   const { data, error } = await supabase
     .from('markets')
     .select(
-      'id, event_id, provider_id, external_id, title, outcome_label, status, close_time, ingestion_tier, token_ids, market_prices_latest(*), events(id, title), providers(slug, name)'
+      'id, event_id, provider_id, external_id, title, outcome_label, status, close_time, ingestion_tier, token_ids, market_prices_latest(*), events(id, title, slug), providers(slug, name)'
     )
     .eq('id', marketId)
     .maybeSingle();
@@ -284,6 +293,134 @@ export async function getMarketOrderbook(
   }
 
   return data;
+}
+
+/**
+ * Client-aligned cross-platform twin for Divergence.
+ * Same rule as masquantitative `find_similar_markets` (threshold 0.88):
+ * other venue + high title similarity + aligned close_time.
+ * Returns null when there is no true twin (Divergence stays —).
+ *
+ * Formulas are unchanged; this only supplies polyProb / kalshiProb inputs.
+ */
+export async function findCrossPlatformPrice(
+  supabase: SupabaseClient,
+  market: Pick<MarketRow, 'id' | 'title' | 'provider_id' | 'close_time' | 'outcome_label'>,
+  opts?: { currentProb?: number | null }
+): Promise<{
+  marketId: number;
+  providerSlug: string;
+  price: number;
+  label: string | null;
+  score: number;
+} | null> {
+  const title = market.title?.trim();
+  if (!title || title.length < 8) return null;
+
+  const sourceText = matchText(title, market.outcome_label);
+  const sourceProb = opts?.currentProb ?? null;
+
+  const { data: providers, error: providerError } = await supabase
+    .from('providers')
+    .select('id, slug');
+
+  if (providerError) {
+    throw new Error(`findCrossPlatformPrice providers: ${providerError.message}`);
+  }
+
+  const other = (providers ?? []).find((p) => p.id !== market.provider_id);
+  if (!other) return null;
+
+  const { data: candidates, error } = await supabase
+    .from('markets')
+    .select(
+      'id, title, outcome_label, close_time, market_prices_latest(mid, last_price, bid, ask)'
+    )
+    .eq('provider_id', other.id)
+    .eq('status', 'open')
+    .limit(200);
+
+  if (error) {
+    throw new Error(`findCrossPlatformPrice markets: ${error.message}`);
+  }
+
+  let best: {
+    marketId: number;
+    providerSlug: string;
+    price: number;
+    label: string | null;
+    score: number;
+    rawDist: number;
+    priceDist: number;
+  } | null = null;
+
+  for (const row of candidates ?? []) {
+    if (row.id === market.id) continue;
+    if (!closeTimesAligned(market.close_time, row.close_time)) continue;
+    if (!sameMarketKind(title, row.title)) continue;
+
+    const candText = matchText(row.title, row.outcome_label);
+    const score = titleSimilarity(sourceText, candText);
+    if (score < CROSS_MATCH_THRESHOLD) continue;
+
+    const rawPrice = pickReliableProb(
+      Array.isArray(row.market_prices_latest)
+        ? row.market_prices_latest[0]
+        : row.market_prices_latest
+    );
+    if (rawPrice == null) continue;
+
+    const price = alignTwinPrice(
+      title,
+      market.outcome_label,
+      row.title,
+      row.outcome_label,
+      rawPrice,
+      sourceProb
+    );
+
+    const rawDist =
+      sourceProb != null && Number.isFinite(sourceProb)
+        ? Math.abs(sourceProb - rawPrice)
+        : Number.POSITIVE_INFINITY;
+    const priceDist =
+      sourceProb != null && Number.isFinite(sourceProb)
+        ? Math.abs(sourceProb - price)
+        : Number.POSITIVE_INFINITY;
+
+    // Prefer higher score; then native-side proximity (avoid inverted opposite);
+    // then aligned-price proximity.
+    const better =
+      !best ||
+      score > best.score ||
+      (score === best.score && rawDist < best.rawDist) ||
+      (score === best.score &&
+        rawDist === best.rawDist &&
+        priceDist < best.priceDist);
+
+    if (better) {
+      best = {
+        marketId: row.id,
+        providerSlug: other.slug,
+        price,
+        label: row.outcome_label
+          ? `${row.title ?? ''} (${row.outcome_label})`
+          : row.title ?? null,
+        score,
+        rawDist,
+        priceDist,
+      };
+    }
+  }
+
+  if (!best) return null;
+  return {
+    marketId: best.marketId,
+    providerSlug: best.providerSlug,
+    price: best.price,
+    label: best.label,
+    score: best.score,
+  };
 }
 
 export function pickLatestPrice(market: {

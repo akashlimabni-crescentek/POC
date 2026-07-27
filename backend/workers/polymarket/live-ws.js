@@ -452,6 +452,8 @@ class PolymarketLiveWorker {
 
   handleBestBidAsk(msg) {
     const tokenId = String(msg.asset_id);
+    if (!this.primaryTokens.has(tokenId)) return;
+
     const state = this.getOrCreateState(tokenId);
     if (!state) return;
 
@@ -463,6 +465,8 @@ class PolymarketLiveWorker {
 
   handleLastTrade(msg) {
     const tokenId = String(msg.asset_id);
+    if (!this.primaryTokens.has(tokenId)) return;
+
     const state = this.getOrCreateState(tokenId);
     if (!state) return;
 
@@ -489,6 +493,8 @@ class PolymarketLiveWorker {
     const changes = msg.price_changes ?? [];
     for (const change of changes) {
       const tokenId = String(change.asset_id);
+      if (!this.primaryTokens.has(tokenId)) continue;
+
       const state = this.getOrCreateState(tokenId);
       if (!state) continue;
 
@@ -497,14 +503,12 @@ class PolymarketLiveWorker {
       const ts = msg.timestamp ? Number(msg.timestamp) : Date.now();
 
       if (applyPolymarketPriceChange(state, change)) {
-        if (this.primaryTokens.has(tokenId)) {
-          setPolymarketBook(
-            state,
-            state.orderBook.bids,
-            state.orderBook.asks,
-            new Date(ts).toISOString()
-          );
-        }
+        setPolymarketBook(
+          state,
+          state.orderBook.bids,
+          state.orderBook.asks,
+          new Date(ts).toISOString()
+        );
       }
 
       updateSnapshot(state, {
@@ -614,9 +618,11 @@ class PolymarketLiveWorker {
 
     for (const [tokenId, state] of this.tokenStates.entries()) {
       if (state.pendingSnapshot) {
-        const snap = state.pendingSnapshot;
-        latestByMarket.set(snap.market_id, snap);
-        tickRows.push(snap);
+        if (this.primaryTokens.has(tokenId)) {
+          const snap = state.pendingSnapshot;
+          latestByMarket.set(snap.market_id, snap);
+          tickRows.push(snap);
+        }
         state.pendingSnapshot = null;
       }
 

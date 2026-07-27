@@ -52,19 +52,35 @@ function createKalshiBook() {
   };
 }
 
-function setKalshiSnapshot(book, payload) {
+/**
+ * Kalshi WS may send no-side levels in yes-leg pricing when
+ * `use_yes_price: true` (recommended). REST orderbook always uses no-leg.
+ * Normalize to no-leg so storage matches REST and the frontend
+ * (kalshiToYesBook does ask = 1 − noBid).
+ */
+function toNoLegPrice(price, side, useYesPrice) {
+  if (!useYesPrice || side !== 'no' || price == null) return price;
+  return Math.round((1 - price) * 1e6) / 1e6;
+}
+
+function setKalshiSnapshot(book, payload, { useYesPrice = false } = {}) {
   book.yes_bids = sortYesBids(
     parseLevelTuples(payload.yes_dollars_fp ?? payload.yes_dollars ?? payload.yes)
   );
-  book.no_bids = sortYesBids(
-    parseLevelTuples(payload.no_dollars_fp ?? payload.no_dollars ?? payload.no)
-  );
+  const noLevels = parseLevelTuples(
+    payload.no_dollars_fp ?? payload.no_dollars ?? payload.no
+  ).map((l) => ({
+    price: toNoLegPrice(l.price, 'no', useYesPrice),
+    qty: l.qty,
+  }));
+  book.no_bids = sortYesBids(noLevels);
   book.dirty = true;
 }
 
-function applyKalshiDelta(book, payload) {
+function applyKalshiDelta(book, payload, { useYesPrice = false } = {}) {
   const side = payload.side === 'no' ? 'no_bids' : 'yes_bids';
-  const price = parsePositiveNumber(payload.price_dollars ?? payload.price);
+  let price = parsePositiveNumber(payload.price_dollars ?? payload.price);
+  price = toNoLegPrice(price, payload.side === 'no' ? 'no' : 'yes', useYesPrice);
   const delta = parsePositiveNumber(payload.delta_fp ?? payload.delta);
   if (price == null || delta == null) return;
 
@@ -168,6 +184,7 @@ module.exports = {
   createKalshiBook,
   setKalshiSnapshot,
   applyKalshiDelta,
+  toNoLegPrice,
   parsePolymarketLevels,
   setPolymarketBook,
   applyPolymarketPriceChange,

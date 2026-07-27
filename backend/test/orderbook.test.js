@@ -50,6 +50,39 @@ describe('orderbook', () => {
     expect(book.yes_bids[0]).toEqual({ price: 0.41, qty: 25 });
   });
 
+  it('converts use_yes_price no-side levels to no-leg for storage', () => {
+    const book = createKalshiBook();
+    // WS yes-leg: no bid that is 1¢ no-leg arrives as 0.99
+    setKalshiSnapshot(
+      book,
+      {
+        yes_dollars_fp: [['0.55', '10']],
+        no_dollars_fp: [
+          ['0.99', '894144'],
+          ['0.56', '261635'],
+        ],
+      },
+      { useYesPrice: true }
+    );
+    expect(book.yes_bids[0]).toEqual({ price: 0.55, qty: 10 });
+    // Stored as no-leg: 1-0.99=0.01, 1-0.56=0.44; best no bid = 0.44
+    expect(book.no_bids[0]).toEqual({ price: 0.44, qty: 261635 });
+    expect(book.no_bids[book.no_bids.length - 1]).toEqual({
+      price: 0.01,
+      qty: 894144,
+    });
+
+    applyKalshiDelta(
+      book,
+      { side: 'no', price_dollars: '0.57', delta_fp: '100' },
+      { useYesPrice: true }
+    );
+    // 1 - 0.57 = 0.43 no-leg
+    expect(book.no_bids.find((l) => Math.abs(l.price - 0.43) < 1e-9)?.qty).toBe(
+      100
+    );
+  });
+
   it('setPolymarketBook normalizes bids and asks', () => {
     const state = {};
     setPolymarketBook(

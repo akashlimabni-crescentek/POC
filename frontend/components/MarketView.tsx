@@ -24,6 +24,7 @@ import { formatGmtIso } from '@/lib/datetime';
 import { pickProvider, pickRelation } from '@/lib/utils';
 import OhlcvChart from '@/components/OhlcvChart';
 import OrderBook from '@/components/OrderBook';
+import RatioPanel from '@/components/RatioPanel';
 import { primaryTokenId } from '@/lib/orderbook';
 import type { CandleRow, MarketPriceLatest, MarketRow } from '@/lib/types';
 
@@ -113,9 +114,14 @@ export default function MarketView({ market }: { market: MarketRow }) {
   const providerSlug = pickProvider(market.providers)?.slug ?? '';
   const polyTokenId = providerSlug === 'polymarket' ? primaryTokenId(market.token_ids) : null;
   const kalshiTicker = providerSlug === 'kalshi' ? market.external_id : null;
-  const yesPrice = price?.bid ?? price?.mid ?? price?.last_price ?? null;
+  // Buy prices for Kalshi Yes/No toggles:
+  //   Trade Yes = YES ask (what you pay to buy YES)
+  //   Trade No  = 1 − YES bid = NO ask (what you pay to buy NO)
+  // Previous code used YES bid / (1 − YES ask) which showed each side's bid
+  // (e.g. Trade No 44¢ while the NO ladder ask was 45¢).
+  const yesPrice = price?.ask ?? price?.mid ?? price?.last_price ?? null;
   const noPrice =
-    price?.ask != null ? 1 - price.ask : yesPrice != null ? 1 - yesPrice : null;
+    price?.bid != null ? 1 - price.bid : yesPrice != null ? 1 - yesPrice : null;
 
   return (
     <div>
@@ -197,6 +203,10 @@ export default function MarketView({ market }: { market: MarketRow }) {
         {!candlesLoading && candles.length > 0 && (
           <OhlcvChart candles={candles} resetKey={candlesResetKey} />
         )}
+      </div>
+
+      <div className="card" style={{ marginTop: '1.25rem' }}>
+        <RatioPanel market={market} livePrice={price} />
       </div>
 
       <div className="card" style={{ marginTop: '1.25rem' }}>

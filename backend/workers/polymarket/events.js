@@ -134,6 +134,22 @@ function parseTokenIds(market) {
   return [];
 }
 
+/** Gamma often returns outcomes as a JSON string, not a real array. */
+function parseOutcomes(market) {
+  const raw = market.outcomes;
+  if (!raw) return [];
+  if (Array.isArray(raw)) return raw.map(String);
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed.map(String) : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
 function parseConditionId(market) {
   const raw = market.conditionId ?? market.condition_id;
   return raw != null ? String(raw) : null;
@@ -177,12 +193,13 @@ function mapEventRow(event, providerId) {
 }
 
 function mapMarketRow(market, eventId, providerId, existingTier) {
+  const outcomes = parseOutcomes(market);
   return {
     event_id: eventId,
     provider_id: providerId,
     external_id: String(market.id),
     title: market.question ?? market.groupItemTitle ?? null,
-    outcome_label: Array.isArray(market.outcomes) ? market.outcomes.join(' / ') : null,
+    outcome_label: outcomes.length > 0 ? outcomes.join(' / ') : null,
     status: mapMarketStatus(market),
     close_time: market.endDate ?? market.end_date_iso ?? null,
     token_ids: parseTokenIds(market),
@@ -282,7 +299,7 @@ async function syncEventsPage(providerId, events) {
     }
 
     for (const market of event.markets) {
-      marketCandidates.push({ market, eventId });
+      marketCandidates.push({ market, eventId, event });
     }
   }
 

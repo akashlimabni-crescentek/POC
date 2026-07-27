@@ -10,6 +10,7 @@ import {
   kalshiToNoBook,
   kalshiToYesBook,
   logOrderbookEvent,
+  normalizeKalshiNoBids,
   parseBookLevels,
   polyToBook,
   type BookLevel,
@@ -293,9 +294,25 @@ export default function OrderBook({
       }
 
       if (isKalshi) {
-        const yes_bids = parseBookLevels(row.yes_bids);
-        const no_bids = parseBookLevels(row.no_bids);
-        if (yes_bids.length === 0 && no_bids.length === 0) return false;
+        const parsedYes = parseBookLevels(row.yes_bids);
+        const parsedNo = parseBookLevels(row.no_bids);
+        if (parsedYes.length === 0 && parsedNo.length === 0) return false;
+
+        // Worker may still write yes-leg NO prices (use_yes_price). Convert so
+        // realtime keeps applying instead of rejecting + REST polling.
+        const { yes_bids, no_bids, convertedFromYesLeg } = normalizeKalshiNoBids(
+          parsedYes,
+          parsedNo
+        );
+        if (convertedFromYesLeg) {
+          console.info('[OrderBook] converted yes-leg NO bids → no-leg', {
+            marketId,
+            source,
+            bestYes: yes_bids[0]?.price ?? null,
+            bestNo: no_bids[0]?.price ?? null,
+          });
+        }
+
         setKalshiRaw({
           ticker: kalshiTicker ?? '',
           yes_bids,
@@ -423,8 +440,12 @@ export default function OrderBook({
       marketId,
       (row) => {
         if (cancelled) return;
-        applyOrderbookRow(row, 'realtime');
-        setLoading(false);
+        const applied = applyOrderbookRow(row, 'realtime');
+        if (applied) {
+          setLoading(false);
+        } else if (!hasBookRef.current) {
+          void fetchRestBook();
+        }
       },
       (status) => {
         if (cancelled) return;
@@ -440,7 +461,9 @@ export default function OrderBook({
           receivedAt: new Date().toISOString(),
         });
         if (status === 'SUBSCRIBED' || status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-          void loadFromDb();
+          void loadFromDb().then((ok) => {
+            if (!ok && !cancelled) void fetchRestBook();
+          });
         }
       }
     );
@@ -475,8 +498,20 @@ export default function OrderBook({
   const spread =
     bestBid != null && bestAsk != null ? bestAsk - bestBid : null;
 
-  const yesPct = yesPrice != null ? Math.round(yesPrice * 100) : null;
-  const noPct = noPrice != null ? Math.round(noPrice * 100) : null;
+  // Prefer live book for Trade Yes/No so buttons match the ladder:
+  // YES ask = 1 − best NO bid; NO ask = 1 − best YES bid.
+  const bestYesBid = kalshiRaw?.yes_bids.length
+    ? Math.max(...kalshiRaw.yes_bids.map((l) => l.price))
+    : null;
+  const bestNoBid = kalshiRaw?.no_bids.length
+    ? Math.max(...kalshiRaw.no_bids.map((l) => l.price))
+    : null;
+  const yesBuy =
+    bestNoBid != null ? 1 - bestNoBid : yesPrice ?? null;
+  const noBuy =
+    bestYesBid != null ? 1 - bestYesBid : noPrice ?? null;
+  const yesPct = yesBuy != null ? Math.round(yesBuy * 100) : null;
+  const noPct = noBuy != null ? Math.round(noBuy * 100) : null;
 
   if (!canLoad) {
     return (

@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { createBrowserClient } from '@/lib/supabase/client';
 import { pickLatestPrice } from '@/lib/queries';
 import { getMarketDisplayName } from '@/lib/market-label';
+import { isPropMarketTitle } from '@/lib/cross-platform';
 import {
   subscribeMarketIngestionStateMany,
   subscribeMarketPricesMany,
@@ -17,11 +18,21 @@ type EventMarketsListProps = {
   markets: MarketRow[];
 };
 
+function sortMarketsForDisplay(markets: MarketRow[]): MarketRow[] {
+  // Moneyline / winner first — those are the ones that can twin for Divergence.
+  return [...markets].sort((a, b) => {
+    const ap = isPropMarketTitle(a.title) ? 1 : 0;
+    const bp = isPropMarketTitle(b.title) ? 1 : 0;
+    if (ap !== bp) return ap - bp;
+    return a.id - b.id;
+  });
+}
+
 export default function EventMarketsList({ eventTitle, markets: initialMarkets }: EventMarketsListProps) {
-  const [markets, setMarkets] = useState(initialMarkets);
+  const [markets, setMarkets] = useState(() => sortMarketsForDisplay(initialMarkets));
 
   useEffect(() => {
-    setMarkets(initialMarkets);
+    setMarkets(sortMarketsForDisplay(initialMarkets));
   }, [initialMarkets]);
 
   const marketIdsKey = useMemo(
@@ -46,8 +57,10 @@ export default function EventMarketsList({ eventTitle, markets: initialMarkets }
       marketIds,
       (row: MarketPriceLatest) => {
         setMarkets((prev) =>
-          prev.map((market) =>
-            market.id === row.market_id ? { ...market, market_prices_latest: row } : market
+          sortMarketsForDisplay(
+            prev.map((market) =>
+              market.id === row.market_id ? { ...market, market_prices_latest: row } : market
+            )
           )
         );
       }
@@ -96,6 +109,9 @@ export default function EventMarketsList({ eventTitle, markets: initialMarkets }
                 <div style={{ fontWeight: 600 }}>{displayName}</div>
                 <div className="muted" style={{ fontSize: '0.875rem', marginTop: '0.25rem' }}>
                   {market.external_id}
+                  {!isPropMarketTitle(market.title) ? (
+                    <span title="Can twin with the other venue for Divergence"> · moneyline</span>
+                  ) : null}
                 </div>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>

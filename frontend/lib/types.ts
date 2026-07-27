@@ -43,7 +43,7 @@ export type MarketRow = {
   ingestion_tier: string;
   token_ids?: string[] | null;
   market_prices_latest?: MarketPriceLatest | MarketPriceLatest[] | null;
-  events?: { id: number; title: string | null } | { id: number; title: string | null }[] | null;
+  events?: { id: number; title: string | null; slug?: string | null } | { id: number; title: string | null; slug?: string | null }[] | null;
   providers?: ProviderRef | ProviderRef[] | null;
 };
 
