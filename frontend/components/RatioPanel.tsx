@@ -18,6 +18,7 @@ import {
 } from '@/lib/realtime';
 import {
   kalshiToYesBook,
+  normalizeKalshiNoBids,
   parseBookLevels,
   polyToBook,
 } from '@/lib/orderbook';
@@ -114,6 +115,24 @@ function bestBidAskFromOrderbook(
     bid: normalized.bids[0]?.price ?? null,
     ask: normalized.asks[0]?.price ?? null,
   };
+}
+
+/**
+ * Kalshi API liquidity_dollars is deprecated (always "0.0000").
+ * Dollar resting notional from yes/no bids — same book as OrderBook (no-leg normalized).
+ */
+function estimateKalshiLiquidityFromOrderbook(
+  book: MarketOrderbookLatest | null
+): number | null {
+  if (!book) return null;
+  const { yes_bids, no_bids } = normalizeKalshiNoBids(
+    parseBookLevels(book.yes_bids),
+    parseBookLevels(book.no_bids)
+  );
+  const levels = [...yes_bids, ...no_bids];
+  if (levels.length === 0) return null;
+  const notional = levels.reduce((sum, l) => sum + l.price * l.qty, 0);
+  return notional > 0 ? notional : null;
 }
 
 function RatioRow({
@@ -430,8 +449,14 @@ export default function RatioPanel({ market, livePrice }: RatioPanelProps) {
       if (sum > 0) vol24h = sum;
     }
 
+    // Kalshi: never use deprecated API liquidity — derive from live order book only.
+    // Polymarket: API liquidity only.
     const liquidity =
-      stats?.liquidity != null ? Number(stats.liquidity) : null;
+      providerSlug === 'kalshi'
+        ? estimateKalshiLiquidityFromOrderbook(orderbook)
+        : stats?.liquidity != null
+          ? Number(stats.liquidity)
+          : null;
 
     return computeRatios({
       vol24h,
