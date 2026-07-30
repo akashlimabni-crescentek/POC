@@ -38,10 +38,11 @@ function compute(input) {
   const midPrice =
     bestBid != null && bestAsk != null ? (bestBid + bestAsk) / 2 : null;
   const rawChurn = safeDiv(vol24h, openInterest);
+  // A.4: any null/invalid input (including daysToClose) → null; never fall back to raw vol/OI.
   const churn =
     rawChurn != null && daysToClose != null && daysToClose > 0
       ? rawChurn / Math.log1p(daysToClose)
-      : rawChurn;
+      : null;
   const stddev7d = populationStddev(closes7d);
 
   return {
@@ -86,6 +87,41 @@ assert.ok(Math.abs(r.executionCost - 0.033333) < 1e-4, `exec ${r.executionCost}`
 assert.ok(Math.abs(r.probabilityMomentum - 0.02) < 1e-9, `mom ${r.probabilityMomentum}`);
 assert.ok(Math.abs(r.divergence - 0.051282) < 1e-4, `div ${r.divergence}`);
 assert.ok(Math.abs(r.resolutionTension - 2.145) < 0.05, `tension ${r.resolutionTension}`);
+
+// A.4: churn must be null when daysToClose is missing/invalid (no raw vol/OI fallback).
+const churnNullDays = compute({
+  vol24h: 50_000,
+  liquidity: 20_000,
+  openInterest: 40_000,
+  bestBid: 0.59,
+  bestAsk: 0.61,
+  currentProb: 0.6,
+  prob24hAgo: 0.58,
+  polyProb: 0.6,
+  kalshiProb: 0.57,
+  daysToClose: null,
+  closes7d: closes,
+});
+assert.strictEqual(churnNullDays.churn, null, 'churn must be null when daysToClose is null');
+assert.ok(Math.abs(churnNullDays.pressure - 2.5) < 1e-9, 'pressure unchanged when daysToClose null');
+assert.ok(Math.abs(churnNullDays.support - 0.5) < 1e-9, 'support unchanged when daysToClose null');
+assert.strictEqual(
+  compute({
+    vol24h: 50_000,
+    liquidity: 20_000,
+    openInterest: 0,
+    bestBid: 0.59,
+    bestAsk: 0.61,
+    currentProb: 0.6,
+    prob24hAgo: 0.58,
+    polyProb: 0.6,
+    kalshiProb: 0.57,
+    daysToClose: 30,
+    closes7d: closes,
+  }).churn,
+  null,
+  'churn must be null when openInterest is zero'
+);
 
 console.log('ratios.test.js OK', {
   pressure: r.pressure,

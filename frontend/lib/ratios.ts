@@ -291,10 +291,11 @@ export function computeRatios(input: RatioInputs): MarketRatios {
     bestBid != null && bestAsk != null ? (bestBid + bestAsk) / 2 : null;
 
   const rawChurn = safeDiv(vol24h, openInterest);
+  // A.4: any null/invalid input (including daysToClose) → null; never fall back to raw vol/OI.
   const churn =
     rawChurn != null && daysToClose != null && daysToClose > 0
       ? rawChurn / Math.log1p(daysToClose)
-      : rawChurn;
+      : null;
 
   const stddev7d = populationStddev(closes7d);
   const resolutionTension =
